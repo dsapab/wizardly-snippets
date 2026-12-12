@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2026.12.12.01.32
+
+- Rename `config.docker.zsh` to `docker.zsh` and source it from `.zshrc` like the other fixed files
+- The shim is now opt-in: `DOCKER_BACKEND` defaults to `docker` (real Docker CLI), so set `DOCKER_BACKEND=auto` or `container` in `config.zsh` to use Apple container
+- `config.example.zsh` shows the `DOCKER_BACKEND` setting, commented out
+- If you installed the previous version, delete the leftover `~/.zsh/config.docker.zsh`. Nothing loads it any more
+
 ## 2026.08.24.21.52
 
 - README: add screenshots showing the nerd-font and emoji prompt styles

@@ -15,3 +15,9 @@ ZSH_PROMPT_ICONS=nerd-font
 
 # Show the hostname after the username in the prompt (user@host): true | false
 ZSH_PROMPT_SHOW_HOST=true
+
+# Docker shim for Apple's `container` runtime (see ~/.zsh/docker.zsh). Off by
+# default (docker = the real Docker CLI). Uncomment to opt in:
+#   auto       real Docker when its daemon is running, otherwise Apple container
+#   container  always Apple container
+#DOCKER_BACKEND=auto

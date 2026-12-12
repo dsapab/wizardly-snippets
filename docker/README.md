@@ -17,7 +17,7 @@ Apple has its own container runtime for macOS, called [`container`](https://gith
 
 The CLI is where it differs. Most commands match Docker's, but 12 live under a different name or a subcommand (`docker ps` is `container ls`, `docker images` is `container image ls`, `docker push` is `container image push`). After years of typing `docker`, I'm not retraining my fingers, and I don't want to rewrite every snippet in this repo either.
 
-So I wrote a zsh function called `docker` that translates those 12 and passes everything else through untouched, flags included. You keep typing `docker run`, `docker build` and `docker push`, and Apple's runtime does the work. The [ECR workflow below](#basic-docker-workflow-and-push-to-aws-ecr) runs through it without a single edit. When you do need the real Docker, one variable switches over.
+So I wrote a zsh function called `docker` that translates those 12 and passes everything else through untouched, flags included. You keep typing `docker run`, `docker build` and `docker push`, and Apple's runtime does the work. The [ECR workflow below](#basic-docker-workflow-and-push-to-aws-ecr) runs through it without a single edit. It's off by default, and one variable turns it on.
 
 
 ### Why Apple container
@@ -65,29 +65,32 @@ container system status
 
 ### Add the docker shim
 
-The shim lives in [`zsh-setup/.zsh/config.docker.zsh`](../zsh-setup/.zsh/config.docker.zsh). If you use my [ZSH setup](../zsh-setup), the installer copies it to `~/.zsh/` (re-run it if you installed before this file existed). It's opt-in, so turn it on by adding one line to `~/.zsh/config.zsh`:
+The shim lives in [`zsh-setup/.zsh/docker.zsh`](../zsh-setup/.zsh/docker.zsh). If you use my [ZSH setup](../zsh-setup), it's already installed and loaded by `.zshrc` (re-run the installer if you set up before it existed). It ships switched off, so `docker` stays the real Docker CLI until you opt in. Add this to `~/.zsh/config.zsh`:
 ```zsh
-source ~/.zsh/config.docker.zsh
+DOCKER_BACKEND=auto
 ```
 
 Without ZSH setup, paste the file into `~/.zshrc`. Here it is in full:
 
 ```zsh
 # ============================================================================
-#  ~/.zsh/config.docker.zsh: Docker shim for Apple container
+#  ~/.zsh/docker.zsh: Docker shim for Apple container
 # ----------------------------------------------------------------------------
 #  Lets you type `docker ...` and choose, per call, whether it runs Apple's
 #  `container` CLI or the real Docker CLI (OrbStack, Docker Desktop, Colima).
+#
+#  Off by default: `docker` stays the real Docker CLI until you opt in by
+#  setting DOCKER_BACKEND in ~/.zsh/config.zsh, e.g. DOCKER_BACKEND=auto
 #
 #  DOCKER_BACKEND picks the backend:
 #    auto       real Docker if its binary is on PATH and a Docker socket
 #               exists (DOCKER_HOST, /var/run/docker.sock, OrbStack or
 #               Docker Desktop), otherwise Apple container
 #    container  always Apple container
-#    docker     always the real Docker CLI
+#    docker     always the real Docker CLI (default, the shim is off)
 #
-#  Flip it for one command:  DOCKER_BACKEND=docker docker ps
-#  Or for the session:       export DOCKER_BACKEND=container
+#  Flip it for one command:  DOCKER_BACKEND=container docker ps
+#  Or for the session:       export DOCKER_BACKEND=auto
 #
 #  `docker compose` always goes to the real Docker CLI when one is installed,
 #  whatever the backend, because Apple container has no Compose.
@@ -111,14 +114,11 @@ Without ZSH setup, paste the file into `~/.zshrc`. Here it is in full:
 #  the real CLI. Bypass the shim with: command docker ... / command container ...
 #  (in zsh, \docker does NOT skip functions, only aliases)
 #
-#  Opt-in: the zsh-setup installer copies this file but .zshrc does not load
-#  it. Turn it on by adding this line to ~/.zsh/config.zsh:
-#
-#    source ~/.zsh/config.docker.zsh
+#  ~/.zshrc sources this file after ~/.zsh/config.zsh, so your setting there
+#  wins. Without zsh-setup, set DOCKER_BACKEND and source this file yourself.
 # ============================================================================
-# Default backend. To change it, set DOCKER_BACKEND in ~/.zsh/config.zsh
-# before the `source` line.
-: ${DOCKER_BACKEND:=auto}
+# Default backend: the real Docker CLI, so nothing changes until you opt in.
+: ${DOCKER_BACKEND:=docker}
 
 if (( $+commands[container] )); then
   # True when a Docker daemon socket is present on this Mac.
@@ -153,7 +153,7 @@ if (( $+commands[container] )); then
   }
 
   docker() {
-    local backend=${DOCKER_BACKEND:-auto}
+    local backend=${DOCKER_BACKEND:-docker}
     local have_docker=$(( $+commands[docker] ))
 
     if [[ $backend == auto ]]; then
@@ -170,7 +170,8 @@ if (( $+commands[container] )); then
     case $backend in
       docker)
         if (( ! have_docker )); then
-          print -u2 "DOCKER_BACKEND=docker, but no docker binary is on PATH."
+          print -u2 "docker: command not found. To use Apple container, set"
+          print -u2 "DOCKER_BACKEND=auto (or container) in ~/.zsh/config.zsh."
           return 127
         fi
         command docker "$@" ;;
@@ -191,7 +192,7 @@ exec zsh
 
 An alias can't do this. `alias docker=container` only swaps the first word, so `docker ps` becomes `container ps` and fails.
 
-The function only exists when `container` is installed. Without it, `docker` is the plain Docker CLI.
+The function only exists when `container` is installed. Without it, `docker` is the plain Docker CLI whatever `DOCKER_BACKEND` says.
 
 
 ### Switch between Apple container and Docker
@@ -200,11 +201,16 @@ The function only exists when `container` is installed. Without it, `docker` is 
 
 | Value | Runs |
 |---|---|
-| `auto` (default) | The real Docker if its binary is on `PATH` and a Docker socket exists, otherwise Apple container |
+| `docker` (default) | Always the real Docker CLI, so the shim is off |
+| `auto` | The real Docker if its binary is on `PATH` and a Docker socket exists, otherwise Apple container |
 | `container` | Always Apple container |
-| `docker` | Always the real Docker CLI |
 
 `auto` looks for a socket in `$DOCKER_HOST`, `/var/run/docker.sock`, `~/.orbstack/run/docker.sock` and `~/.docker/run/docker.sock`. Start OrbStack and `docker` goes to it. Quit it and you're back on Apple container. The CLI alone (`brew install docker`) has no socket, so it doesn't count.
+
+Set your choice in `~/.zsh/config.zsh`, which loads before the shim:
+```zsh
+DOCKER_BACKEND=auto
+```
 
 Override it for one command:
 ```bash
@@ -214,12 +220,6 @@ DOCKER_BACKEND=docker docker ps
 Or for the rest of the session:
 ```bash
 export DOCKER_BACKEND=container
-```
-
-To change the default, set it in `~/.zsh/config.zsh` above the `source` line:
-```zsh
-DOCKER_BACKEND=container
-source ~/.zsh/config.docker.zsh
 ```
 
 `docker compose` ignores the setting and always goes to the real Docker when one is installed, since Apple container has no Compose.

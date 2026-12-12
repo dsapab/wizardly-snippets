@@ -2,8 +2,9 @@
 #  ~/.zshrc — native zsh configuration (no Oh My Zsh, no theme framework)
 # ----------------------------------------------------------------------------
 #  Portable, framework-free zsh setup. Behaviour and prompt are defined in
-#  $HOME/.zsh/{core,prompt,aliases,security}.zsh. Machine-specific or private
-#  setup goes in $HOME/.zsh/*.local.zsh files, auto-sourced only if present.
+#  $HOME/.zsh/{core,prompt,aliases,security,docker}.zsh. Machine-specific or
+#  private setup goes in $HOME/.zsh/*.local.zsh files, auto-sourced only if
+#  present.
 #
 #  To roll back an install, restore the newest backup the installer saved in
 #  $HOME/.zsh/backups/ (see the README for the one-line restore command).
@@ -26,6 +27,7 @@ source "$HOME/.zsh/core.zsh"      # completion, history, dir aliases, ls colors,
 source "$HOME/.zsh/prompt.zsh"    # two-line git-aware prompt
 source "$HOME/.zsh/aliases.zsh"   # personal + git/file/shell shortcuts
 source "$HOME/.zsh/security.zsh"  # security hardening (Log4Shell mitigation, etc.)
+source "$HOME/.zsh/docker.zsh"    # Apple container shim (opt-in via DOCKER_BACKEND)
 
 # --------------------------- Environment / tools ---------------------------
 # Source my bash profile if present (shared exports/functions).

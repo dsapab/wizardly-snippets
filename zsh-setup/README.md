@@ -88,6 +88,7 @@ A handful of small files, none of them long.
 - `aliases.zsh` is the git, file, and shell shortcuts. I checked every name against real commands first, so none of them will shadow something you actually meant to run.
 - `security.zsh` is home for anything hardening-related. For now that is a single line, the Log4Shell mitigation for JVM tools.
 - `config.example.zsh` is the template for your `~/.zsh/config.zsh` (icon style, hostname). The installer copies it into place only if you do not already have one, so your settings are never overwritten.
+- `docker.zsh` lets you type `docker` and run Apple's `container` runtime. It's off by default and does nothing until you set `DOCKER_BACKEND=auto` (or `container`) in `config.zsh`, and nothing at all on machines without `container`. The [docker notes](../docker#run-docker-commands-on-apple-container) explain how it works.
 
 ## Keeping private things out of git
 
