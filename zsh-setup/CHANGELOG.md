@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 2026.12.12.02.18
+
+- `docker.zsh`: `docker-compose` (with the hyphen) now routes like `docker compose`, except on the `docker` backend, where the real binary runs untouched
+- When the Docker side handles Compose, the shim prefers the standalone `docker-compose` binary over the `docker compose` plugin, so Homebrew's `cliPluginsExtraDirs` step is optional
+
+## 2026.12.12.02.15
+
+- `docker.zsh`: on the `auto` and `container` backends, `docker compose` now goes to a running Docker daemon first, then `podman compose` if Podman is installed, then the plain Docker CLI. With Podman and no daemon, `auto` runs single containers on Apple container and Compose stacks on Podman
+
+## 2026.12.12.02.03
+
+- `docker.zsh` gets a `podman` backend: `DOCKER_BACKEND=podman` sends every `docker` command to the `podman` CLI, and `docker compose` to `podman compose`. The shim now loads when either Apple container or Podman is installed
+- Correction to the previous entry: Podman does not register a `docker context`, so auto mode only sees it through `podman-mac-helper` (`/var/run/docker.sock`) or `DOCKER_HOST`
+
 ## 2026.12.12.01.48
 
 - `docker.zsh` auto mode now finds the daemon the way the Docker CLI does: `DOCKER_HOST`, then the active `docker context`, then `/var/run/docker.sock`. Colima, Rancher Desktop and Podman now work, not just OrbStack and Docker Desktop

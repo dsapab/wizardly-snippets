@@ -1,8 +1,8 @@
 # ============================================================================
-#  ~/.zsh/docker.zsh: Docker shim for Apple container
+#  ~/.zsh/docker.zsh: Docker shim for Apple container and Podman
 # ----------------------------------------------------------------------------
 #  Lets you type `docker ...` and choose, per call, whether it runs Apple's
-#  `container` CLI or the real Docker CLI (Colima, OrbStack, Docker Desktop...).
+#  `container` CLI, Podman, or the real Docker CLI (Colima, OrbStack, ...).
 #
 #  Off by default: `docker` stays the real Docker CLI until you opt in by
 #  setting DOCKER_BACKEND in ~/.zsh/config.zsh, e.g. DOCKER_BACKEND=auto
@@ -11,16 +11,29 @@
 #    auto       real Docker if its CLI is installed and the daemon it would
 #               use answers (DOCKER_HOST, else the active docker context,
 #               else /var/run/docker.sock), otherwise Apple container.
-#               Works with Colima, OrbStack, Docker Desktop, Rancher
-#               Desktop and Podman, or anything that registers a context.
+#               Colima, OrbStack, Docker Desktop and Rancher Desktop all
+#               register a context. Podman does not, so it only counts if
+#               podman-mac-helper links /var/run/docker.sock or you set
+#               DOCKER_HOST. For Podman, the podman backend is simpler.
 #    container  always Apple container
+#    podman     always the podman CLI, which takes Docker's commands and
+#               flags as they are (docker compose -> podman compose)
 #    docker     always the real Docker CLI (default, the shim is off)
 #
 #  Flip it for one command:  DOCKER_BACKEND=container docker ps
 #  Or for the session:       export DOCKER_BACKEND=auto
 #
-#  `docker compose` always goes to the real Docker CLI when one is installed,
-#  whatever the backend, because Apple container has no Compose.
+#  Apple container has no Compose, so on the auto and container backends
+#  `docker compose` goes to the first of these that works:
+#    1. the real Docker CLI, if its daemon answers (Colima, OrbStack, ...)
+#    2. `podman compose`, if Podman is installed (start its VM first:
+#       podman machine start)
+#    3. the real Docker CLI anyway, so you see its own error
+#  The standalone `docker-compose` binary is preferred over the `docker compose`
+#  plugin when both are there, since Homebrew's plugin needs extra config.
+#
+#  `docker-compose` (with the hyphen) routes exactly like `docker compose`,
+#  except on the docker backend, where it runs the real binary untouched.
 #
 #  On the Apple container backend these subcommands are translated:
 #
@@ -37,8 +50,8 @@
 #  Everything else (run, build, exec, logs, stop, rm, volume, network, ...)
 #  passes straight through, flags included.
 #
-#  Only defined when `container` is installed. Without it, `docker` is just
-#  the real CLI. Bypass the shim with: command docker ... / command container ...
+#  Only defined when Apple container or Podman is installed. Without either,
+#  `docker` is just the real CLI. Bypass the shim with: command docker ...
 #  (in zsh, \docker does NOT skip functions, only aliases)
 #
 #  ~/.zshrc sources this file after ~/.zsh/config.zsh, so your setting there
@@ -47,7 +60,7 @@
 # Default backend: the real Docker CLI, so nothing changes until you opt in.
 : ${DOCKER_BACKEND:=docker}
 
-if (( $+commands[container] )); then
+if (( $+commands[container] || $+commands[podman] )); then
   # Does a Unix socket accept connections? A socket file can outlive its
   # daemon, so connect to it (zsocket is built in, no subprocess) instead of
   # only checking that the file exists.
@@ -90,8 +103,8 @@ if (( $+commands[container] )); then
 
   # Would the real Docker CLI reach a running daemon? Resolves the endpoint
   # the way the CLI does: DOCKER_HOST, then the active context (Colima,
-  # OrbStack, Docker Desktop, Rancher Desktop and Podman all register one),
-  # then the default /var/run/docker.sock.
+  # OrbStack, Docker Desktop and Rancher Desktop register one), then the
+  # default /var/run/docker.sock (where podman-mac-helper links Podman).
   _docker_daemon_up() {
     if [[ -n $DOCKER_HOST ]]; then
       _docker_endpoint_up "$DOCKER_HOST"
@@ -116,16 +129,46 @@ if (( $+commands[container] )); then
       version)                     command container system version "$@" ;;
       container)                   _docker_via_container "$@" ;;
       compose)
-        print -u2 "docker compose needs the real Docker CLI, and none is installed."
+        print -u2 "docker compose needs a Docker daemon or Podman, and neither is installed."
         return 1 ;;
       "")                          command container --help ;;
       *)                           command container $cmd "$@" ;;
     esac
   }
 
+  # Docker's Compose: the standalone binary if installed (it needs no plugin
+  # config), otherwise the `docker compose` plugin.
+  _docker_real_compose() {
+    if (( $+commands[docker-compose] )); then
+      command docker-compose "$@"
+    else
+      command docker compose "$@"
+    fi
+  }
+
+  # Compose on the auto and container backends: a live Docker daemon first,
+  # then Podman, then the plain Docker CLI so its error explains what's wrong.
+  _docker_compose() {
+    if (( $+commands[docker] )) && _docker_daemon_up; then
+      _docker_real_compose "$@"
+    elif (( $+commands[podman] )); then
+      command podman compose "$@"
+    elif (( $+commands[docker] || $+commands[docker-compose] )); then
+      _docker_real_compose "$@"
+    else
+      _docker_via_container compose   # prints the 'neither installed' error
+    fi
+  }
+
   docker() {
     local backend=${DOCKER_BACKEND:-docker}
     local have_docker=$(( $+commands[docker] ))
+
+    if [[ $1 == compose && ( $backend == auto || $backend == container ) ]]; then
+      shift
+      _docker_compose "$@"
+      return
+    fi
 
     if [[ $backend == auto ]]; then
       if (( have_docker )) && _docker_daemon_up; then
@@ -135,22 +178,38 @@ if (( $+commands[container] )); then
       fi
     fi
 
-    # Compose only exists in the real Docker CLI.
-    [[ $1 == compose ]] && (( have_docker )) && backend=docker
-
     case $backend in
       docker)
         if (( ! have_docker )); then
-          print -u2 "docker: command not found. To use Apple container, set"
-          print -u2 "DOCKER_BACKEND=auto (or container) in ~/.zsh/config.zsh."
+          print -u2 "docker: command not found. To use another runtime, set"
+          print -u2 "DOCKER_BACKEND to auto, container or podman in ~/.zsh/config.zsh."
           return 127
         fi
         command docker "$@" ;;
+      podman)
+        if (( ! $+commands[podman] )); then
+          print -u2 "DOCKER_BACKEND=podman, but podman is not installed (brew install podman)."
+          return 127
+        fi
+        command podman "$@" ;;
       container)
+        if (( ! $+commands[container] )); then
+          print -u2 "DOCKER_BACKEND=$DOCKER_BACKEND needs Apple container, which is not installed."
+          return 127
+        fi
         _docker_via_container "$@" ;;
       *)
-        print -u2 "DOCKER_BACKEND must be auto, container or docker (got: $backend)."
+        print -u2 "DOCKER_BACKEND must be auto, container, podman or docker (got: $backend)."
         return 2 ;;
+    esac
+  }
+
+  # `docker-compose` (the standalone binary) routes like `docker compose`.
+  # On the docker backend the shim is off, so the real binary runs untouched.
+  docker-compose() {
+    case ${DOCKER_BACKEND:-docker} in
+      docker) command docker-compose "$@" ;;
+      *)      docker compose "$@" ;;
     esac
   }
 fi

@@ -6,7 +6,7 @@
   - [When to skip it](#when-to-skip-it)
   - [Install Apple container](#install-apple-container)
   - [Add the docker shim](#add-the-docker-shim)
-  - [Switch between Apple container and Docker](#switch-between-apple-container-and-docker)
+  - [Switch between Apple container, Docker and Podman](#switch-between-apple-container-docker-and-podman)
   - [Try it](#try-it)
 - [Basic docker workflow and push to AWS ECR](#basic-docker-workflow-and-push-to-aws-ecr)
 
@@ -32,11 +32,11 @@ So I wrote a zsh function called `docker` that translates those 12 and passes ev
 
 Great for single images, wrong if your day revolves around Compose.
 
-- No `docker compose`. An app plus Postgres plus Redis means three containers started by hand.
+- No Compose of its own. The shim hands `docker compose` to a running Docker daemon or to Podman, so you need one of those for multi-service stacks.
 - No `/var/run/docker.sock`, which rules out Testcontainers, VS Code Dev Containers and `docker.from_env()`.
 - No Intel Macs.
 
-If any of those hit you, run a real Docker daemon alongside. With `DOCKER_BACKEND=auto` the shim hands over to it while it's running, and `docker compose` always goes to the real Docker.
+If any of those hit you, run a real Docker daemon or Podman alongside. With `DOCKER_BACKEND=auto` the shim hands everything to a running Docker daemon, and sends `docker compose` to Podman when no daemon is up.
 
 I use [Colima](https://github.com/abiosoft/colima), since it's free, open source and lives entirely in Homebrew:
 ```bash
@@ -54,6 +54,14 @@ Homebrew installs Compose as a CLI plugin that `docker` won't find by itself. Ad
 ```
 
 [OrbStack](https://orbstack.dev) is the easier option (daemon, CLI and Compose in one app), free for personal use only.
+
+Prefer [Podman](https://podman.io)? It's Apache 2.0, backed by Red Hat and the CNCF, and runs containers rootless by default. Install it with `docker-compose` (the Compose provider `podman compose` prefers) and start its VM. On `auto`, Apple container keeps running everything except Compose, which goes to Podman. Set `DOCKER_BACKEND=podman` instead to send every command to Podman:
+```bash
+brew install podman docker-compose
+```
+```bash
+podman machine init && podman machine start
+```
 
 
 ### Install Apple container
@@ -105,10 +113,10 @@ exec zsh
 
 An alias can't do this. `alias docker=container` only swaps the first word, so `docker ps` becomes `container ps` and fails.
 
-The function only exists when `container` is installed. Without it, `docker` is the plain Docker CLI whatever `DOCKER_BACKEND` says.
+The function only exists when Apple container or Podman is installed. Without either, `docker` is the plain Docker CLI whatever `DOCKER_BACKEND` says.
 
 
-### Switch between Apple container and Docker
+### Switch between Apple container, Docker and Podman
 
 `DOCKER_BACKEND` decides where each `docker` command goes. It's read on every call, so a change applies straight away with no reload.
 
@@ -117,8 +125,9 @@ The function only exists when `container` is installed. Without it, `docker` is 
 | `docker` (default) | Always the real Docker CLI, so the shim is off |
 | `auto` | The real Docker if its CLI is installed and its daemon answers, otherwise Apple container |
 | `container` | Always Apple container |
+| `podman` | Always the `podman` CLI. It takes Docker's commands and flags as they are, so nothing is translated, and `docker compose` becomes `podman compose` |
 
-`auto` finds the daemon the same way the Docker CLI does. It checks `$DOCKER_HOST` first, then the active `docker context`, then `/var/run/docker.sock`. Colima, OrbStack, Docker Desktop, Rancher Desktop and Podman all register a context when they start, so none of them needs special handling. Run `colima start` and `docker` goes to Colima. Run `colima stop` and you're back on Apple container.
+`auto` finds the daemon the same way the Docker CLI does. It checks `$DOCKER_HOST` first, then the active `docker context`, then `/var/run/docker.sock`. Colima, OrbStack, Docker Desktop and Rancher Desktop all register a context when they start, so none of them needs special handling. Podman doesn't register one. It only counts if `podman-mac-helper` links its socket to `/var/run/docker.sock` or you point `DOCKER_HOST` at it, which is why it gets its own backend. Run `colima start` and `docker` goes to Colima. Run `colima stop` and you're back on Apple container.
 
 It also connects to the socket rather than trusting the file, because a socket file can outlive the daemon that made it. The check runs on every call and takes well under a millisecond. A `tcp://` or `ssh://` `DOCKER_HOST` counts as up without a check, since you only set one of those on purpose.
 
@@ -137,7 +146,17 @@ Or for the rest of the session:
 export DOCKER_BACKEND=container
 ```
 
-`docker compose` ignores the setting and always goes to the real Docker when one is installed, since Apple container has no Compose.
+Apple container has no Compose, so on `auto` and `container`, `docker compose` goes to the first of these that works:
+
+1. The real Docker CLI, if its daemon answers (Colima, OrbStack, Docker Desktop).
+2. `podman compose`, if Podman is installed. Start its VM first with `podman machine start`.
+3. The real Docker CLI anyway, so you get Docker's own error explaining what's missing.
+
+In practice, with Podman installed and no Docker daemon, `auto` runs single containers on Apple container and Compose stacks on Podman, with no setting to flip. On the `docker` and `podman` backends, `docker compose` simply goes to that CLI.
+
+On `auto` and `container`, when the Docker side handles Compose, the shim uses the standalone `docker-compose` binary if it's installed, so the `cliPluginsExtraDirs` step above is only needed on the `docker` backend.
+
+Typing `docker-compose` (with the hyphen) routes the same way as `docker compose`. The exception is the `docker` backend, where the shim is off and the real binary runs untouched.
 
 To skip the shim entirely, use `command docker ...` or `command container ...`. In zsh, `\docker` only skips aliases, so it still hits the function.
 

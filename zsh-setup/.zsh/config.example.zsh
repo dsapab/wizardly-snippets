@@ -20,4 +20,5 @@ ZSH_PROMPT_SHOW_HOST=true
 # default (docker = the real Docker CLI). Uncomment to opt in:
 #   auto       real Docker when its daemon is running, otherwise Apple container
 #   container  always Apple container
+#   podman     always the podman CLI
 #DOCKER_BACKEND=auto
