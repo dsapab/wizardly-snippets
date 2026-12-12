@@ -36,7 +36,24 @@ Great for single images, wrong if your day revolves around Compose.
 - No `/var/run/docker.sock`, which rules out Testcontainers, VS Code Dev Containers and `docker.from_env()`.
 - No Intel Macs.
 
-If any of those hit you, install [OrbStack](https://orbstack.dev) alongside. The shim hands over to it while it's running, and `docker compose` always goes to the real Docker.
+If any of those hit you, run a real Docker daemon alongside. With `DOCKER_BACKEND=auto` the shim hands over to it while it's running, and `docker compose` always goes to the real Docker.
+
+I use [Colima](https://github.com/abiosoft/colima), since it's free, open source and lives entirely in Homebrew:
+```bash
+brew install docker colima docker-compose
+```
+```bash
+colima start --vm-type vz --vz-rosetta --cpu 4 --memory 8
+```
+
+Homebrew installs Compose as a CLI plugin that `docker` won't find by itself. Add this to `~/.docker/config.json`, or merge the key in if the file already exists:
+```json
+{
+  "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
+}
+```
+
+[OrbStack](https://orbstack.dev) is the easier option (daemon, CLI and Compose in one app), free for personal use only.
 
 
 ### Install Apple container
@@ -77,15 +94,17 @@ Without ZSH setup, paste the file into `~/.zshrc`. Here it is in full:
 #  ~/.zsh/docker.zsh: Docker shim for Apple container
 # ----------------------------------------------------------------------------
 #  Lets you type `docker ...` and choose, per call, whether it runs Apple's
-#  `container` CLI or the real Docker CLI (OrbStack, Docker Desktop, Colima).
+#  `container` CLI or the real Docker CLI (Colima, OrbStack, Docker Desktop...).
 #
 #  Off by default: `docker` stays the real Docker CLI until you opt in by
 #  setting DOCKER_BACKEND in ~/.zsh/config.zsh, e.g. DOCKER_BACKEND=auto
 #
 #  DOCKER_BACKEND picks the backend:
-#    auto       real Docker if its binary is on PATH and a Docker socket
-#               exists (DOCKER_HOST, /var/run/docker.sock, OrbStack or
-#               Docker Desktop), otherwise Apple container
+#    auto       real Docker if its CLI is installed and the daemon it would
+#               use answers (DOCKER_HOST, else the active docker context,
+#               else /var/run/docker.sock), otherwise Apple container.
+#               Works with Colima, OrbStack, Docker Desktop, Rancher
+#               Desktop and Podman, or anything that registers a context.
 #    container  always Apple container
 #    docker     always the real Docker CLI (default, the shim is off)
 #
@@ -121,14 +140,58 @@ Without ZSH setup, paste the file into `~/.zshrc`. Here it is in full:
 : ${DOCKER_BACKEND:=docker}
 
 if (( $+commands[container] )); then
-  # True when a Docker daemon socket is present on this Mac.
-  _docker_socket_present() {
-    local sock
-    for sock in "${DOCKER_HOST#unix://}" /var/run/docker.sock \
-                ~/.orbstack/run/docker.sock ~/.docker/run/docker.sock; do
-      [[ -n $sock && -S $sock ]] && return 0
+  # Does a Unix socket accept connections? A socket file can outlive its
+  # daemon, so connect to it (zsocket is built in, no subprocess) instead of
+  # only checking that the file exists.
+  _docker_socket_alive() {
+    [[ -S $1 ]] || return 1
+    zmodload zsh/net/socket 2>/dev/null || return 0   # can't test, trust the file
+    zsocket "$1" 2>/dev/null || return 1
+    exec {REPLY}>&-                                   # close the test connection
+  }
+
+  # Is a Docker endpoint URL reachable? Only unix:// can be tested cheaply.
+  # tcp:// and ssh:// count as up, since you only set those on purpose.
+  _docker_endpoint_up() {
+    case $1 in
+      unix://*) _docker_socket_alive "${1#unix://}" ;;
+      ?*)       return 0 ;;
+      *)        return 1 ;;
+    esac
+  }
+
+  # Host URL of the active `docker context`, in $REPLY. Fails for the
+  # built-in "default" context. Reads the CLI's files directly, because
+  # running `docker context inspect` on every call would be slow.
+  _docker_context_host() {
+    local dir=${DOCKER_CONFIG:-$HOME/.docker} name=$DOCKER_CONTEXT meta json
+    if [[ -z $name && -r $dir/config.json ]]; then
+      json=$(<$dir/config.json)
+      [[ $json =~ '"currentContext"[[:space:]]*:[[:space:]]*"([^"]+)"' ]] && name=$match[1]
+    fi
+    [[ -z $name || $name == default ]] && return 1
+    for meta in $dir/contexts/meta/*/meta.json(N); do
+      json=$(<$meta)
+      [[ ${json//[[:space:]]/} == *"\"Name\":\"$name\""* ]] || continue
+      [[ $json =~ '"Host"[[:space:]]*:[[:space:]]*"([^"]+)"' ]] || return 1
+      REPLY=$match[1]
+      return 0
     done
     return 1
+  }
+
+  # Would the real Docker CLI reach a running daemon? Resolves the endpoint
+  # the way the CLI does: DOCKER_HOST, then the active context (Colima,
+  # OrbStack, Docker Desktop, Rancher Desktop and Podman all register one),
+  # then the default /var/run/docker.sock.
+  _docker_daemon_up() {
+    if [[ -n $DOCKER_HOST ]]; then
+      _docker_endpoint_up "$DOCKER_HOST"
+    elif _docker_context_host; then
+      _docker_endpoint_up "$REPLY"
+    else
+      _docker_socket_alive /var/run/docker.sock
+    fi
   }
 
   # Translate a Docker command line into Apple container's CLI.
@@ -157,7 +220,7 @@ if (( $+commands[container] )); then
     local have_docker=$(( $+commands[docker] ))
 
     if [[ $backend == auto ]]; then
-      if (( have_docker )) && _docker_socket_present; then
+      if (( have_docker )) && _docker_daemon_up; then
         backend=docker
       else
         backend=container
@@ -202,10 +265,12 @@ The function only exists when `container` is installed. Without it, `docker` is 
 | Value | Runs |
 |---|---|
 | `docker` (default) | Always the real Docker CLI, so the shim is off |
-| `auto` | The real Docker if its binary is on `PATH` and a Docker socket exists, otherwise Apple container |
+| `auto` | The real Docker if its CLI is installed and its daemon answers, otherwise Apple container |
 | `container` | Always Apple container |
 
-`auto` looks for a socket in `$DOCKER_HOST`, `/var/run/docker.sock`, `~/.orbstack/run/docker.sock` and `~/.docker/run/docker.sock`. Start OrbStack and `docker` goes to it. Quit it and you're back on Apple container. The CLI alone (`brew install docker`) has no socket, so it doesn't count.
+`auto` finds the daemon the same way the Docker CLI does. It checks `$DOCKER_HOST` first, then the active `docker context`, then `/var/run/docker.sock`. Colima, OrbStack, Docker Desktop, Rancher Desktop and Podman all register a context when they start, so none of them needs special handling. Run `colima start` and `docker` goes to Colima. Run `colima stop` and you're back on Apple container.
+
+It also connects to the socket rather than trusting the file, because a socket file can outlive the daemon that made it. The check runs on every call and takes well under a millisecond. A `tcp://` or `ssh://` `DOCKER_HOST` counts as up without a check, since you only set one of those on purpose.
 
 Set your choice in `~/.zsh/config.zsh`, which loads before the shim:
 ```zsh

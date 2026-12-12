@@ -2,15 +2,17 @@
 #  ~/.zsh/docker.zsh: Docker shim for Apple container
 # ----------------------------------------------------------------------------
 #  Lets you type `docker ...` and choose, per call, whether it runs Apple's
-#  `container` CLI or the real Docker CLI (OrbStack, Docker Desktop, Colima).
+#  `container` CLI or the real Docker CLI (Colima, OrbStack, Docker Desktop...).
 #
 #  Off by default: `docker` stays the real Docker CLI until you opt in by
 #  setting DOCKER_BACKEND in ~/.zsh/config.zsh, e.g. DOCKER_BACKEND=auto
 #
 #  DOCKER_BACKEND picks the backend:
-#    auto       real Docker if its binary is on PATH and a Docker socket
-#               exists (DOCKER_HOST, /var/run/docker.sock, OrbStack or
-#               Docker Desktop), otherwise Apple container
+#    auto       real Docker if its CLI is installed and the daemon it would
+#               use answers (DOCKER_HOST, else the active docker context,
+#               else /var/run/docker.sock), otherwise Apple container.
+#               Works with Colima, OrbStack, Docker Desktop, Rancher
+#               Desktop and Podman, or anything that registers a context.
 #    container  always Apple container
 #    docker     always the real Docker CLI (default, the shim is off)
 #
@@ -46,14 +48,58 @@
 : ${DOCKER_BACKEND:=docker}
 
 if (( $+commands[container] )); then
-  # True when a Docker daemon socket is present on this Mac.
-  _docker_socket_present() {
-    local sock
-    for sock in "${DOCKER_HOST#unix://}" /var/run/docker.sock \
-                ~/.orbstack/run/docker.sock ~/.docker/run/docker.sock; do
-      [[ -n $sock && -S $sock ]] && return 0
+  # Does a Unix socket accept connections? A socket file can outlive its
+  # daemon, so connect to it (zsocket is built in, no subprocess) instead of
+  # only checking that the file exists.
+  _docker_socket_alive() {
+    [[ -S $1 ]] || return 1
+    zmodload zsh/net/socket 2>/dev/null || return 0   # can't test, trust the file
+    zsocket "$1" 2>/dev/null || return 1
+    exec {REPLY}>&-                                   # close the test connection
+  }
+
+  # Is a Docker endpoint URL reachable? Only unix:// can be tested cheaply.
+  # tcp:// and ssh:// count as up, since you only set those on purpose.
+  _docker_endpoint_up() {
+    case $1 in
+      unix://*) _docker_socket_alive "${1#unix://}" ;;
+      ?*)       return 0 ;;
+      *)        return 1 ;;
+    esac
+  }
+
+  # Host URL of the active `docker context`, in $REPLY. Fails for the
+  # built-in "default" context. Reads the CLI's files directly, because
+  # running `docker context inspect` on every call would be slow.
+  _docker_context_host() {
+    local dir=${DOCKER_CONFIG:-$HOME/.docker} name=$DOCKER_CONTEXT meta json
+    if [[ -z $name && -r $dir/config.json ]]; then
+      json=$(<$dir/config.json)
+      [[ $json =~ '"currentContext"[[:space:]]*:[[:space:]]*"([^"]+)"' ]] && name=$match[1]
+    fi
+    [[ -z $name || $name == default ]] && return 1
+    for meta in $dir/contexts/meta/*/meta.json(N); do
+      json=$(<$meta)
+      [[ ${json//[[:space:]]/} == *"\"Name\":\"$name\""* ]] || continue
+      [[ $json =~ '"Host"[[:space:]]*:[[:space:]]*"([^"]+)"' ]] || return 1
+      REPLY=$match[1]
+      return 0
     done
     return 1
+  }
+
+  # Would the real Docker CLI reach a running daemon? Resolves the endpoint
+  # the way the CLI does: DOCKER_HOST, then the active context (Colima,
+  # OrbStack, Docker Desktop, Rancher Desktop and Podman all register one),
+  # then the default /var/run/docker.sock.
+  _docker_daemon_up() {
+    if [[ -n $DOCKER_HOST ]]; then
+      _docker_endpoint_up "$DOCKER_HOST"
+    elif _docker_context_host; then
+      _docker_endpoint_up "$REPLY"
+    else
+      _docker_socket_alive /var/run/docker.sock
+    fi
   }
 
   # Translate a Docker command line into Apple container's CLI.
@@ -82,7 +128,7 @@ if (( $+commands[container] )); then
     local have_docker=$(( $+commands[docker] ))
 
     if [[ $backend == auto ]]; then
-      if (( have_docker )) && _docker_socket_present; then
+      if (( have_docker )) && _docker_daemon_up; then
         backend=docker
       else
         backend=container

@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 2026.12.12.01.48
+
+- `docker.zsh` auto mode now finds the daemon the way the Docker CLI does: `DOCKER_HOST`, then the active `docker context`, then `/var/run/docker.sock`. Colima, Rancher Desktop and Podman now work, not just OrbStack and Docker Desktop
+- Auto mode connects to the socket instead of only checking the file exists, so a stale socket left by a stopped daemon no longer counts
+
 ## 2026.12.12.01.32
 
 - Rename `config.docker.zsh` to `docker.zsh` and source it from `.zshrc` like the other fixed files
