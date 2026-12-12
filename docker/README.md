@@ -6,6 +6,7 @@
   - [When to skip it](#when-to-skip-it)
   - [Install Apple container](#install-apple-container)
   - [Add the docker shim](#add-the-docker-shim)
+  - [Switch between Apple container and Docker](#switch-between-apple-container-and-docker)
   - [Try it](#try-it)
 - [Basic docker workflow and push to AWS ECR](#basic-docker-workflow-and-push-to-aws-ecr)
 
@@ -16,7 +17,7 @@ Apple has its own container runtime for macOS, called [`container`](https://gith
 
 The CLI is where it differs. Most commands match Docker's, but 12 live under a different name or a subcommand (`docker ps` is `container ls`, `docker images` is `container image ls`, `docker push` is `container image push`). After years of typing `docker`, I'm not retraining my fingers, and I don't want to rewrite every snippet in this repo either.
 
-So I wrote a zsh function called `docker` that translates those 12 and passes everything else through untouched, flags included. You keep typing `docker run`, `docker build` and `docker push`, and Apple's runtime does the work. The [ECR workflow below](#basic-docker-workflow-and-push-to-aws-ecr) runs through it without a single edit.
+So I wrote a zsh function called `docker` that translates those 12 and passes everything else through untouched, flags included. You keep typing `docker run`, `docker build` and `docker push`, and Apple's runtime does the work. The [ECR workflow below](#basic-docker-workflow-and-push-to-aws-ecr) runs through it without a single edit. When you do need the real Docker, one variable switches over.
 
 
 ### Why Apple container
@@ -35,7 +36,7 @@ Great for single images, wrong if your day revolves around Compose.
 - No `/var/run/docker.sock`, which rules out Testcontainers, VS Code Dev Containers and `docker.from_env()`.
 - No Intel Macs.
 
-If any of those hit you, use [OrbStack](https://orbstack.dev). The shim steps aside when it finds a real `docker`.
+If any of those hit you, install [OrbStack](https://orbstack.dev) alongside. The shim hands over to it while it's running, and `docker compose` always goes to the real Docker.
 
 
 ### Install Apple container
@@ -70,8 +71,23 @@ Paste this into `~/.zsh/config.zsh` with my [ZSH setup](../zsh-setup) (updates n
 # ============================================================================
 #  Docker shim for Apple container
 # ----------------------------------------------------------------------------
-#  Lets you type `docker ...` and runs Apple's `container` CLI instead,
-#  translating the Docker subcommands whose names differ:
+#  Lets you type `docker ...` and choose, per call, whether it runs Apple's
+#  `container` CLI or the real Docker CLI (OrbStack, Docker Desktop, Colima).
+#
+#  DOCKER_BACKEND picks the backend:
+#    auto       real Docker if its binary is on PATH and a Docker socket
+#               exists (DOCKER_HOST, /var/run/docker.sock, OrbStack or
+#               Docker Desktop), otherwise Apple container
+#    container  always Apple container
+#    docker     always the real Docker CLI
+#
+#  Flip it for one command:  DOCKER_BACKEND=docker docker ps
+#  Or for the session:       export DOCKER_BACKEND=container
+#
+#  `docker compose` always goes to the real Docker CLI when one is installed,
+#  whatever the backend, because Apple container has no Compose.
+#
+#  On the Apple container backend these subcommands are translated:
 #
 #    docker ps                    ->  container ls
 #    docker images                ->  container image ls
@@ -86,16 +102,25 @@ Paste this into `~/.zsh/config.zsh` with my [ZSH setup](../zsh-setup) (updates n
 #  Everything else (run, build, exec, logs, stop, rm, volume, network, ...)
 #  passes straight through, flags included.
 #
-#  Limits: no `docker compose`, and no /var/run/docker.sock, so tools that
-#  talk to the Docker socket (Testcontainers, Dev Containers, docker-py) will
-#  not see these containers.
-#
-#  Only defined when `container` is installed and no real `docker` binary is
-#  on PATH, so installing Docker or OrbStack later takes over cleanly.
-#  Call the real CLI directly with: command container ...
+#  Only defined when `container` is installed. Without it, `docker` is just
+#  the real CLI. Bypass the shim with: command docker ... / command container ...
+#  (in zsh, \docker does NOT skip functions, only aliases)
 # ============================================================================
-if (( $+commands[container] && ! $+commands[docker] )); then
-  docker() {
+DOCKER_BACKEND=auto
+
+if (( $+commands[container] )); then
+  # True when a Docker daemon socket is present on this Mac.
+  _docker_socket_present() {
+    local sock
+    for sock in "${DOCKER_HOST#unix://}" /var/run/docker.sock \
+                ~/.orbstack/run/docker.sock ~/.docker/run/docker.sock; do
+      [[ -n $sock && -S $sock ]] && return 0
+    done
+    return 1
+  }
+
+  # Translate a Docker command line into Apple container's CLI.
+  _docker_via_container() {
     local cmd=$1
     (( $# )) && shift
     case $cmd in
@@ -106,12 +131,42 @@ if (( $+commands[container] && ! $+commands[docker] )); then
       login|logout)                command container registry $cmd "$@" ;;
       info)                        command container system status "$@" ;;
       version)                     command container system version "$@" ;;
-      container)                   docker "$@" ;;
+      container)                   _docker_via_container "$@" ;;
       compose)
-        print -u2 "docker compose is not supported by Apple container."
+        print -u2 "docker compose needs the real Docker CLI, and none is installed."
         return 1 ;;
       "")                          command container --help ;;
       *)                           command container $cmd "$@" ;;
+    esac
+  }
+
+  docker() {
+    local backend=${DOCKER_BACKEND:-auto}
+    local have_docker=$(( $+commands[docker] ))
+
+    if [[ $backend == auto ]]; then
+      if (( have_docker )) && _docker_socket_present; then
+        backend=docker
+      else
+        backend=container
+      fi
+    fi
+
+    # Compose only exists in the real Docker CLI.
+    [[ $1 == compose ]] && (( have_docker )) && backend=docker
+
+    case $backend in
+      docker)
+        if (( ! have_docker )); then
+          print -u2 "DOCKER_BACKEND=docker, but no docker binary is on PATH."
+          return 127
+        fi
+        command docker "$@" ;;
+      container)
+        _docker_via_container "$@" ;;
+      *)
+        print -u2 "DOCKER_BACKEND must be auto, container or docker (got: $backend)."
+        return 2 ;;
     esac
   }
 fi
@@ -124,7 +179,34 @@ source ~/.zsh/config.zsh
 
 An alias can't do this. `alias docker=container` only swaps the first word, so `docker ps` becomes `container ps` and fails.
 
-The `if` guard skips the function when a real `docker` is on your `PATH`, so installing OrbStack later needs no cleanup.
+The function only exists when `container` is installed. Without it, `docker` is the plain Docker CLI.
+
+
+### Switch between Apple container and Docker
+
+`DOCKER_BACKEND` decides where each `docker` command goes. It's read on every call, so a change applies straight away with no reload.
+
+| Value | Runs |
+|---|---|
+| `auto` (default) | The real Docker if its binary is on `PATH` and a Docker socket exists, otherwise Apple container |
+| `container` | Always Apple container |
+| `docker` | Always the real Docker CLI |
+
+`auto` looks for a socket in `$DOCKER_HOST`, `/var/run/docker.sock`, `~/.orbstack/run/docker.sock` and `~/.docker/run/docker.sock`. Start OrbStack and `docker` goes to it. Quit it and you're back on Apple container. The CLI alone (`brew install docker`) has no socket, so it doesn't count.
+
+Override it for one command:
+```bash
+DOCKER_BACKEND=docker docker ps
+```
+
+Or for the rest of the session:
+```bash
+export DOCKER_BACKEND=container
+```
+
+`docker compose` ignores the setting and always goes to the real Docker when one is installed, since Apple container has no Compose.
+
+To skip the shim entirely, use `command docker ...` or `command container ...`. In zsh, `\docker` only skips aliases, so it still hits the function.
 
 
 ### Try it
