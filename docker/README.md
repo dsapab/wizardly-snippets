@@ -6,7 +6,7 @@
   - [When to skip it](#when-to-skip-it)
   - [Install Apple container](#install-apple-container)
   - [Add the docker shim](#add-the-docker-shim)
-  - [Switch between Apple container, Docker and Podman](#switch-between-apple-container-docker-and-podman)
+  - [Switch between Apple container, Podman and Docker](#switch-between-apple-container-podman-and-docker)
   - [Try it](#try-it)
 - [Basic docker workflow and push to AWS ECR](#basic-docker-workflow-and-push-to-aws-ecr)
 
@@ -22,7 +22,7 @@ So I wrote a zsh function called `docker` that translates those 12 and passes ev
 
 ### Why Apple container
 
-- Every container gets its own lightweight VM. Docker Desktop, OrbStack and Colima share one VM, and one kernel, across all your containers.
+- Every container gets its own lightweight VM. Podman, Colima, OrbStack and Docker Desktop share one VM, and one kernel, across all your containers.
 - No big VM idles in the background holding your RAM. Memory goes to running containers and comes back when they stop.
 - Each container gets its own IP (shown by `docker ps`), so `http://<ip>:8000` works without publishing a port.
 - It's free and open source (Apache 2.0). Docker Desktop needs a paid plan past 250 employees or $10 million in revenue.
@@ -36,9 +36,23 @@ Great for single images, wrong if your day revolves around Compose.
 - No `/var/run/docker.sock`, which rules out Testcontainers, VS Code Dev Containers and `docker.from_env()`.
 - No Intel Macs.
 
-If any of those hit you, run a real Docker daemon or Podman alongside. With `DOCKER_BACKEND=auto` the shim hands everything to a running Docker daemon, and sends `docker compose` to Podman when no daemon is up.
+If any of those hit you, run Podman alongside. That's my setup. With `DOCKER_BACKEND=auto`, Apple container runs single containers and `docker compose` goes to Podman, with nothing to flip. Set `DOCKER_BACKEND=podman` to send every command to Podman instead.
 
-I use [Colima](https://github.com/abiosoft/colima), since it's free, open source and lives entirely in Homebrew:
+[Podman](https://podman.io) is Apache 2.0, backed by Red Hat and part of the CNCF since 2025. It runs containers rootless and without a daemon. Install it with `docker-compose`, the Compose provider `podman compose` prefers, then create and start its VM:
+```bash
+brew install podman docker-compose
+```
+```bash
+podman machine init && podman machine start
+```
+
+After a reboot, `podman machine start` is enough.
+
+#### Alternatives
+
+If you'd rather run a real Docker daemon, `auto` hands every command to it while it's up, Compose included.
+
+[Colima](https://github.com/abiosoft/colima) runs Docker Engine in a small VM. It's free and open source (MIT), though it rests mostly on one maintainer:
 ```bash
 brew install docker colima docker-compose
 ```
@@ -46,22 +60,14 @@ brew install docker colima docker-compose
 colima start --vm-type vz --vz-rosetta --cpu 4 --memory 8
 ```
 
-Homebrew installs Compose as a CLI plugin that `docker` won't find by itself. Add this to `~/.docker/config.json`, or merge the key in if the file already exists:
+On the `docker` backend, Homebrew's Compose plugin needs one extra line before `docker compose` finds it. Add this to `~/.docker/config.json`, or merge the key in if the file already exists:
 ```json
 {
   "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"]
 }
 ```
 
-[OrbStack](https://orbstack.dev) is the easier option (daemon, CLI and Compose in one app), free for personal use only.
-
-Prefer [Podman](https://podman.io)? It's Apache 2.0, backed by Red Hat and the CNCF, and runs containers rootless by default. Install it with `docker-compose` (the Compose provider `podman compose` prefers) and start its VM. On `auto`, Apple container keeps running everything except Compose, which goes to Podman. Set `DOCKER_BACKEND=podman` instead to send every command to Podman:
-```bash
-brew install podman docker-compose
-```
-```bash
-podman machine init && podman machine start
-```
+[OrbStack](https://orbstack.dev) is the easiest of the lot, with the daemon, CLI and Compose in one app. It's free for personal use only.
 
 
 ### Install Apple container
@@ -116,7 +122,7 @@ An alias can't do this. `alias docker=container` only swaps the first word, so `
 The function only exists when Apple container or Podman is installed. Without either, `docker` is the plain Docker CLI whatever `DOCKER_BACKEND` says.
 
 
-### Switch between Apple container, Docker and Podman
+### Switch between Apple container, Podman and Docker
 
 `DOCKER_BACKEND` decides where each `docker` command goes. It's read on every call, so a change applies straight away with no reload.
 
