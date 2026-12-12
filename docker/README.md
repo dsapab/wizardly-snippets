@@ -65,11 +65,16 @@ container system status
 
 ### Add the docker shim
 
-Paste this into `~/.zsh/config.zsh` with my [ZSH setup](../zsh-setup) (updates never overwrite it), or into `~/.zshrc`.
+The shim lives in [`zsh-setup/.zsh/config.docker.zsh`](../zsh-setup/.zsh/config.docker.zsh). If you use my [ZSH setup](../zsh-setup), the installer copies it to `~/.zsh/` (re-run it if you installed before this file existed). It's opt-in, so turn it on by adding one line to `~/.zsh/config.zsh`:
+```zsh
+source ~/.zsh/config.docker.zsh
+```
+
+Without ZSH setup, paste the file into `~/.zshrc`. Here it is in full:
 
 ```zsh
 # ============================================================================
-#  Docker shim for Apple container
+#  ~/.zsh/config.docker.zsh: Docker shim for Apple container
 # ----------------------------------------------------------------------------
 #  Lets you type `docker ...` and choose, per call, whether it runs Apple's
 #  `container` CLI or the real Docker CLI (OrbStack, Docker Desktop, Colima).
@@ -105,8 +110,15 @@ Paste this into `~/.zsh/config.zsh` with my [ZSH setup](../zsh-setup) (updates n
 #  Only defined when `container` is installed. Without it, `docker` is just
 #  the real CLI. Bypass the shim with: command docker ... / command container ...
 #  (in zsh, \docker does NOT skip functions, only aliases)
+#
+#  Opt-in: the zsh-setup installer copies this file but .zshrc does not load
+#  it. Turn it on by adding this line to ~/.zsh/config.zsh:
+#
+#    source ~/.zsh/config.docker.zsh
 # ============================================================================
-DOCKER_BACKEND=auto
+# Default backend. To change it, set DOCKER_BACKEND in ~/.zsh/config.zsh
+# before the `source` line.
+: ${DOCKER_BACKEND:=auto}
 
 if (( $+commands[container] )); then
   # True when a Docker daemon socket is present on this Mac.
@@ -174,7 +186,7 @@ fi
 
 Then reload your shell:
 ```bash
-source ~/.zsh/config.zsh
+exec zsh
 ```
 
 An alias can't do this. `alias docker=container` only swaps the first word, so `docker ps` becomes `container ps` and fails.
@@ -202,6 +214,12 @@ DOCKER_BACKEND=docker docker ps
 Or for the rest of the session:
 ```bash
 export DOCKER_BACKEND=container
+```
+
+To change the default, set it in `~/.zsh/config.zsh` above the `source` line:
+```zsh
+DOCKER_BACKEND=container
+source ~/.zsh/config.docker.zsh
 ```
 
 `docker compose` ignores the setting and always goes to the real Docker when one is installed, since Apple container has no Compose.
