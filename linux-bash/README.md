@@ -26,6 +26,7 @@
   - [Bash script - validate that is not already running](#bash-script---validate-that-is-not-already-running)
   - [Bash script - sanity checks](#bash-script---sanity-checks)
   - [Load settings from a file with awk](#load-settings-from-a-file-with-awk)
+  - [Reusable sh helpers: output and symlinks](#reusable-sh-helpers-output-and-symlinks)
   - [Makefiles](#makefiles)
 
 ****
@@ -382,6 +383,37 @@ zip_dest=$(awk -F "=" '/zip_dest/ {print $2}' $tmp_cfg)
 # Do stuff...
 ...
 ```
+
+### Reusable sh helpers: output and symlinks
+Two small files to source from an install or dotfiles script. Both are POSIX `sh`, so they work under bash, zsh, dash, BusyBox and macOS `/bin/sh`.
+ - [output.sh](./helpers/output.sh): status lines (`title`, `step`, `ok`, `warn`, `note`, `all_set`). Colours switch off when output is not a terminal.
+ - [link.sh](./helpers/link.sh): `link SRC DST` creates a symlink and is safe to re-run. A correct link is left alone; anything else in the way is moved to a backup folder first. `prune_backups DIR KEEP` keeps the KEEP newest backup folders and deletes the rest.
+
+```
+#!/bin/sh
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/helpers/output.sh"   # first: link.sh calls ok and warn
+. "$here/helpers/link.sh"
+
+LINK_ROOT="$HOME"
+LINK_BACKUP="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)"
+
+step "Linking dotfiles"
+link "$here/zshrc"     "$HOME/.zshrc"
+link "$here/gitconfig" "$HOME/.gitconfig"
+[ -n "$LINK_BACKED_UP" ] && note "Old files are in $LINK_BACKUP"
+prune_backups "$HOME/.dotfiles-backups" 5
+all_set
+```
+Things to know:
+ - Neither function can delete or overwrite anything outside a backup folder it made. `link` never deletes: it moves what is in the way into `LINK_BACKUP` and refuses (returns 1) rather than overwrite an earlier backup. It also refuses any DST outside `LINK_ROOT`, a DST with a trailing `/`, `.` or `..`, and an existing `LINK_BACKUP` it did not create. Each backup folder it creates gets a `.link-sh-backup` mark, and `prune_backups` only deletes folders with that mark. Pointed at `$HOME` or `/` by mistake, it deletes nothing.
+ - What `prune_backups` deletes is the backups themselves. An original that was moved aside in one run is gone for good after KEEP newer backup runs.
+ - Sourcing with `.` puts every function and variable into the calling script's namespace. Sourcing `link.sh` without `output.sh` fails only when `link` runs, with `ok: command not found`.
+ - POSIX `sh` has no `local`, so the internal variables are all prefixed `_link_` to keep them clear of yours.
+ - Use a fresh, timestamped `LINK_BACKUP` per run, as the sample does: folder names must sort oldest to newest for `prune_backups` to keep the right ones.
+ - [test_link.sh](./helpers/test_link.sh) attacks both functions with 34 cases (escaping paths, symlinks, odd names, bad arguments, pruning `/` as root) and checks that no protected file is deleted or overwritten. It only runs in a throwaway container; the command is at the top of the file.
+ - These can't be sourced by a script run as `curl ... | sh`, because there is no folder next to it to source from. Paste the functions inline instead, as [zsh-setup/install.sh](../zsh-setup/install.sh) does.
 
 ### Makefiles
 Adding some somple makefiles that can be used for building your projects.
