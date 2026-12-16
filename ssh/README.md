@@ -1,0 +1,325 @@
+# SSH
+
+Multi-account GitHub setup on one machine: separate SSH auth keys, separate SSH signing keys, folder-based Git identities, and global Git hooks to enforce boundaries.
+
+> Written for macOS (Keychain). On Linux, drop `UseKeychain` and `AddKeysToAgent` from `~/.ssh/config` and omit `--apple-use-keychain` from `ssh-add`.
+
+# Index
+- [Layout](#layout)
+- [1. Generate keys](#1-generate-keys)
+- [2. SSH config](#2-ssh-config)
+- [3. Load and register keys](#3-load-and-register-keys)
+- [4. Remotes](#4-remotes)
+- [5. Git identity and SSH signing](#5-git-identity-and-ssh-signing)
+- [6. Global Git security hooks](#6-global-git-security-hooks)
+- [7. Troubleshooting](#7-troubleshooting)
+
+## Layout
+
+| | Work | Personal |
+|---|---|---|
+| SSH host | `git@github.com` | `git@github.com-personal` |
+| Auth key | `~/.ssh/id_ed25519_github_work` | `~/.ssh/id_ed25519_github_personal` |
+| Signing key | `~/.ssh/id_ed25519_signing_work` | `~/.ssh/id_ed25519_signing_personal` |
+| Directory | `~/work/` | `~/personal/` |
+| Commit email | `you@company.example` | `ID+user@users.noreply.github.com` |
+
+## 1. Generate keys
+
+Generate four separate `ed25519` keys (auth and signing are never shared across accounts or roles). Set a passphrase on every key.
+
+```bash
+# Auth keys
+ssh-keygen -t ed25519 -C "you@company.example" -f ~/.ssh/id_ed25519_github_work
+ssh-keygen -t ed25519 -C "ID+user@users.noreply.github.com" -f ~/.ssh/id_ed25519_github_personal
+
+# Signing keys
+ssh-keygen -t ed25519 -C "you@company.example" -f ~/.ssh/id_ed25519_signing_work
+ssh-keygen -t ed25519 -C "ID+user@users.noreply.github.com" -f ~/.ssh/id_ed25519_signing_personal
+
+chmod 600 ~/.ssh/id_ed25519_github_* ~/.ssh/id_ed25519_signing_*
+```
+
+- **Optional upgrade**: If you use a FIDO2 hardware key (e.g. YubiKey), `-t ed25519-sk` keeps the private key on the device and requires a touch per auth/signature.
+- **Legacy fallback**: Use `-t rsa -b 4096` only for older hosts that reject `ed25519`.
+- Keep `ForwardAgent` off so remote hosts cannot use keys loaded in `ssh-agent`.
+
+## 2. SSH config
+
+Add to `~/.ssh/config`:
+
+```ssh-config
+# Personal (git@github.com-personal:user/repo.git)
+Host github.com-personal
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_ed25519_github_personal
+  IdentitiesOnly yes
+  AddKeysToAgent yes
+  UseKeychain yes
+
+# Work (git@github.com:org/repo.git)
+Host github.com
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_ed25519_github_work
+  IdentitiesOnly yes
+  AddKeysToAgent yes
+  UseKeychain yes
+```
+
+Lock permissions and verify resolution:
+
+```bash
+chmod 600 ~/.ssh/config
+ssh -G github.com | grep -iE '^(hostname|user|identityfile|identitiesonly) '
+ssh -G github.com-personal | grep -iE '^(hostname|user|identityfile|identitiesonly) '
+```
+
+`IdentitiesOnly yes` prevents `ssh-agent` from offering the wrong account's key.
+
+## 3. Load and register keys
+
+Load auth keys into Keychain:
+
+```bash
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519_github_work
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519_github_personal
+```
+
+Copy each public key and add it to the matching GitHub account at [github.com/settings/keys](https://github.com/settings/keys) (**New SSH key**):
+
+```bash
+# Add as Authentication Keys
+pbcopy < ~/.ssh/id_ed25519_github_work.pub
+pbcopy < ~/.ssh/id_ed25519_github_personal.pub
+
+# Add as Signing Keys (SSH key -> Key type: Signing Key, not GPG)
+pbcopy < ~/.ssh/id_ed25519_signing_work.pub
+pbcopy < ~/.ssh/id_ed25519_signing_personal.pub
+```
+
+Test both accounts (non-zero exit is normal; check the username in `Hi <username>!`):
+
+```bash
+ssh -T git@github.com
+ssh -T git@github.com-personal
+```
+
+## 4. Remotes
+
+```bash
+# Work
+git clone git@github.com:your-org/repo.git ~/work/repo
+
+# Personal
+git clone git@github.com-personal:your-user/repo.git ~/personal/repo
+
+# Fix an existing personal repo pointing at github.com
+git remote set-url origin git@github.com-personal:your-user/repo.git
+```
+
+## 5. Git identity and SSH signing
+
+Create both directories:
+
+```bash
+mkdir -p ~/work ~/personal
+```
+
+`~/.gitconfig` (note the trailing slashes on `gitdir:`):
+
+```gitconfig
+[gpg]
+	format = ssh
+[commit]
+	gpgsign = true
+[includeIf "gitdir:~/work/"]
+	path = ~/.gitconfig-work
+[includeIf "gitdir:~/personal/"]
+	path = ~/.gitconfig-personal
+```
+
+`~/.gitconfig-work`:
+
+```gitconfig
+[user]
+	name = Work Name
+	email = you@company.example
+	signingkey = ~/.ssh/id_ed25519_signing_work.pub
+```
+
+`~/.gitconfig-personal` (use GitHub's noreply address from **Settings → Emails**):
+
+```gitconfig
+[user]
+	name = Your Name
+	email = 1234567+youruser@users.noreply.github.com
+	signingkey = ~/.ssh/id_ed25519_signing_personal.pub
+```
+
+Verify from inside a repo:
+
+```bash
+git config --show-origin user.name
+git config --show-origin user.email
+git config --show-origin user.signingkey
+git log -1 --show-signature
+```
+
+## 6. Global Git security hooks
+
+Use `core.hooksPath` to enforce directory-to-identity boundaries, remote host matching, and basic secret/key checks across every repo on the machine.
+
+```bash
+mkdir -p ~/.git-hooks
+git config --global core.hooksPath ~/.git-hooks
+```
+
+### `~/.git-hooks/pre-commit`
+
+Enforces:
+1. Repos under `~/work/` only commit with the work email and signing key.
+2. Repos under `~/personal/` only commit with the personal email and signing key.
+3. Repos outside both directories fail closed.
+4. Blocks staged private keys, sensitive files, and common token patterns (zero external dependencies).
+5. Chains `.git/hooks/pre-commit` if the repo defines one.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+WORK_DIR="$HOME/work"
+PERSONAL_DIR="$HOME/personal"
+WORK_EMAIL="you@company.example"
+PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
+WORK_KEY="$HOME/.ssh/id_ed25519_signing_work.pub"
+PERSONAL_KEY="$HOME/.ssh/id_ed25519_signing_personal.pub"
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+EMAIL="$(git config user.email || true)"
+SIGNING_KEY="$(git config user.signingkey || true)"
+SIGNING_KEY="${SIGNING_KEY/#\~/$HOME}"
+
+# 1. Directory-to-identity guard
+case "$REPO_ROOT/" in
+  "$WORK_DIR/"*)
+    if [[ "$EMAIL" != "$WORK_EMAIL" || "$SIGNING_KEY" != "$WORK_KEY" ]]; then
+      echo "BLOCKED: Work repo ($REPO_ROOT) must use work email and signing key." >&2
+      echo "  Found email='$EMAIL' signingkey='$SIGNING_KEY'" >&2
+      exit 1
+    fi
+    ;;
+  "$PERSONAL_DIR/"*)
+    if [[ "$EMAIL" != "$PERSONAL_EMAIL" || "$SIGNING_KEY" != "$PERSONAL_KEY" ]]; then
+      echo "BLOCKED: Personal repo ($REPO_ROOT) must use personal email and signing key." >&2
+      echo "  Found email='$EMAIL' signingkey='$SIGNING_KEY'" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "BLOCKED: Repo ($REPO_ROOT) is outside $WORK_DIR and $PERSONAL_DIR." >&2
+    exit 1
+    ;;
+esac
+
+# 2. Sensitive filename check
+SENSITIVE_FILES="$(git diff --cached --name-only | grep -iE '(^|/)(id_rsa|id_ed25519|\.env(\..*)?)$|\.(pem|key|p12)$' || true)"
+if [[ -n "$SENSITIVE_FILES" ]]; then
+  echo "BLOCKED: Sensitive file(s) staged:" >&2
+  echo "$SENSITIVE_FILES" >&2
+  exit 1
+fi
+
+# 3. High-signal secret pattern check (added lines only)
+SECRET_PATTERNS='(-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|sk_live_[0-9A-Za-z]{24,}|sk-(proj-|ant-)[0-9A-Za-z_-]{20,})'
+MATCHES="$(git diff --cached -U0 | grep -E '^\+[^+]' | grep -nE "$SECRET_PATTERNS" || true)"
+if [[ -n "$MATCHES" ]]; then
+  echo "BLOCKED: Possible secret detected in staged diff (use --no-verify if intentional):" >&2
+  echo "$MATCHES" >&2
+  exit 1
+fi
+
+# 4. Chain repo-local pre-commit hook if present
+LOCAL_HOOK="$(git rev-parse --git-dir)/hooks/pre-commit"
+if [[ -x "$LOCAL_HOOK" ]]; then
+  "$LOCAL_HOOK" "$@"
+fi
+```
+
+### `~/.git-hooks/pre-push`
+
+Enforces that the remote host alias matches the directory (`github.com` vs `github.com-personal`) and verifies outgoing commits carry the expected author email and a signature.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+WORK_DIR="$HOME/work"
+PERSONAL_DIR="$HOME/personal"
+WORK_EMAIL="you@company.example"
+PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
+
+REMOTE_URL="$2"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+case "$REPO_ROOT/" in
+  "$WORK_DIR/"*)
+    EXPECTED_EMAIL="$WORK_EMAIL"
+    if [[ "$REMOTE_URL" == *"github.com-personal"* ]]; then
+      echo "BLOCKED: Work repo ($REPO_ROOT) cannot push to personal host ($REMOTE_URL)." >&2
+      exit 1
+    fi
+    ;;
+  "$PERSONAL_DIR/"*)
+    EXPECTED_EMAIL="$PERSONAL_EMAIL"
+    if [[ "$REMOTE_URL" != *"github.com-personal"* ]]; then
+      echo "BLOCKED: Personal repo ($REPO_ROOT) must push via github.com-personal (found: $REMOTE_URL)." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "BLOCKED: Repo ($REPO_ROOT) is outside $WORK_DIR and $PERSONAL_DIR." >&2
+    exit 1
+    ;;
+esac
+
+# Verify outgoing commits have the expected email and a signature
+ZERO="0000000000000000000000000000000000000000"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ "$local_sha" == "$ZERO" ]] && continue
+  RANGE="${remote_sha}..${local_sha}"
+  [[ "$remote_sha" == "$ZERO" ]] && RANGE="$local_sha"
+
+  while IFS='|' read -r sha email sig; do
+    if [[ "$email" != "$EXPECTED_EMAIL" ]]; then
+      echo "BLOCKED: Outgoing commit $sha has email '$email' (expected '$EXPECTED_EMAIL')." >&2
+      exit 1
+    fi
+    if [[ "$sig" == "N" ]]; then
+      echo "BLOCKED: Outgoing commit $sha is unsigned." >&2
+      exit 1
+    fi
+  done < <(git log --format='%H|%ae|%G?' "$RANGE")
+done
+
+LOCAL_HOOK="$(git rev-parse --git-dir)/hooks/pre-push"
+if [[ -x "$LOCAL_HOOK" ]]; then
+  "$LOCAL_HOOK" "$@"
+fi
+```
+
+Make both hooks executable:
+
+```bash
+chmod +x ~/.git-hooks/pre-commit ~/.git-hooks/pre-push
+```
+
+> **More exhaustive checks**: Pair these hooks with **GitHub Push Protection** (server-side, built into GitHub). For deeper local scanning or linting, you can also layer dedicated pre-commit tools such as the [`pre-commit`](https://pre-commit.com) framework, `gitleaks`, or `trufflehog`.
+
+## 7. Troubleshooting
+
+- **`Permission denied (publickey)`**: Check `ssh-add -l`; reload with `ssh-add --apple-use-keychain`. Run `ssh -vT git@github.com-personal` to see which key SSH offered.
+- **Personal repo pushes as work**: Remote URL still uses `git@github.com:`. Fix with `git remote set-url origin git@github.com-personal:user/repo.git`.
+- **Commit fails outside `~/work/` and `~/personal/`**: Expected—no identity/signing key is set globally, and the `pre-commit` hook fails closed. Move the repo into the right directory.
+- **`ssh -o BatchMode=yes` fails**: Key has a passphrase and isn't loaded in `ssh-agent` yet. Run `ssh-add --apple-use-keychain` first.
