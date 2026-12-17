@@ -386,7 +386,7 @@ zip_dest=$(awk -F "=" '/zip_dest/ {print $2}' $tmp_cfg)
 
 ### Reusable sh helpers: output and symlinks
 Two small files to source from an install or dotfiles script. Both are POSIX `sh`, so they work under bash, zsh, dash, BusyBox and macOS `/bin/sh`.
- - [output.sh](./helpers/output.sh): status lines (`title`, `step`, `ok`, `warn`, `note`, `all_set`). Colours switch off when output is not a terminal.
+ - [output.sh](./helpers/output.sh): status lines (`title`, `step`, `ok`, `warn`, `err`, `die`, `note`, `all_set`). Colours switch off when output is not a terminal.
  - [link.sh](./helpers/link.sh): `link SRC DST` creates a symlink and is safe to re-run. A correct link is left alone; anything else in the way is moved to a backup folder first. `prune_backups DIR KEEP` keeps the KEEP newest backup folders and deletes the rest.
 
 ```

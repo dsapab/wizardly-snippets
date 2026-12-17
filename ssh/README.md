@@ -4,7 +4,41 @@ Multi-account GitHub setup on one machine: separate SSH auth keys, separate SSH 
 
 > Written for macOS (Keychain). On Linux, drop `UseKeychain` and `AddKeysToAgent` from `~/.ssh/config` and omit `--apple-use-keychain` from `ssh-add`.
 
+# Automated setup
+
+`ssh/automation/ssh-setup.sh` does sections 1 to 6 below in one run. It is idempotent, so running it again is safe.
+
+Export at least one account pair. Both pairs are fine. A pair with only one of its two variables set exits with an error.
+
+```sh
+export WORK_NAME="Your Name"
+export WORK_EMAIL="you@company.example"
+export PERSONAL_NAME="Your Name"
+export PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
+```
+```
+curl -fsSL https://raw.githubusercontent.com/dsapab/wizardly-snippets/main/ssh/automation/ssh-setup.sh | sh
+```
+
+To skip the pause for uploading keys, add `-s -- --no-prompt` after `sh`. The script needs a terminal for the passphrase prompts, which it reads directly from `/dev/tty`.
+
+What it does:
+- Creates the auth and signing `ed25519` keys for each account. Existing keys are kept.
+- Adds a marked block to `~/.ssh/config` and `~/.gitconfig`, plus per-account identity files.
+- Installs the `pre-commit` and `pre-push` hooks from [`automation/hooks/`](automation/hooks/), filled in with your emails.
+- Loads the keys into the agent, prints the public keys to add on GitHub, and runs checks.
+
+Re-running is safe. Correct files are left alone. Anything it replaces is copied to `~/.ssh-setup-backups/` first. Running with only one pair removes the other account's lines from those blocks, so its hooks block commits until you run with both pairs again. A damaged block stops the run.
+
+The script is short. Read [`automation/ssh-setup.sh`](automation/ssh-setup.sh) and adapt it to your setup.
+
+Notes:
+- The GitHub login check uses `StrictHostKeyChecking=accept-new`. The first connection to `github.com` records its host key without a prompt. Compare it with GitHub's published fingerprints if you need certainty.
+- Helpers (`output.sh`, `link.sh`) and hook templates are downloaded from `https://raw.githubusercontent.com/dsapab/wizardly-snippets/main/`.
+- On Linux, the `UseKeychain` and `AddKeysToAgent` lines are left out automatically.
+
 # Index
+- [Automated setup](#automated-setup)
 - [Layout](#layout)
 - [1. Generate keys](#1-generate-keys)
 - [2. SSH config](#2-ssh-config)
@@ -21,7 +55,7 @@ Multi-account GitHub setup on one machine: separate SSH auth keys, separate SSH 
 | SSH host | `git@github.com` | `git@github.com-personal` |
 | Auth key | `~/.ssh/id_ed25519_github_work` | `~/.ssh/id_ed25519_github_personal` |
 | Signing key | `~/.ssh/id_ed25519_signing_work` | `~/.ssh/id_ed25519_signing_personal` |
-| Directory | `~/work/` | `~/personal/` |
+| Directory | `~/Workspace/` | `~/PERSONAL-Workspace/` |
 | Commit email | `you@company.example` | `ID+user@users.noreply.github.com` |
 
 ## 1. Generate keys
@@ -110,10 +144,10 @@ ssh -T git@github.com-personal
 
 ```bash
 # Work
-git clone git@github.com:your-org/repo.git ~/work/repo
+git clone git@github.com:your-org/repo.git ~/Workspace/repo
 
 # Personal
-git clone git@github.com-personal:your-user/repo.git ~/personal/repo
+git clone git@github.com-personal:your-user/repo.git ~/PERSONAL-Workspace/repo
 
 # Fix an existing personal repo pointing at github.com
 git remote set-url origin git@github.com-personal:your-user/repo.git
@@ -124,7 +158,7 @@ git remote set-url origin git@github.com-personal:your-user/repo.git
 Create both directories:
 
 ```bash
-mkdir -p ~/work ~/personal
+mkdir -p ~/Workspace ~/PERSONAL-Workspace
 ```
 
 `~/.gitconfig` (note the trailing slashes on `gitdir:`):
@@ -134,9 +168,9 @@ mkdir -p ~/work ~/personal
 	format = ssh
 [commit]
 	gpgsign = true
-[includeIf "gitdir:~/work/"]
+[includeIf "gitdir:~/Workspace/"]
 	path = ~/.gitconfig-work
-[includeIf "gitdir:~/personal/"]
+[includeIf "gitdir:~/PERSONAL-Workspace/"]
 	path = ~/.gitconfig-personal
 ```
 
@@ -179,8 +213,8 @@ git config --global core.hooksPath ~/.git-hooks
 ### `~/.git-hooks/pre-commit`
 
 Enforces:
-1. Repos under `~/work/` only commit with the work email and signing key.
-2. Repos under `~/personal/` only commit with the personal email and signing key.
+1. Repos under `~/Workspace/` only commit with the work email and signing key.
+2. Repos under `~/PERSONAL-Workspace/` only commit with the personal email and signing key.
 3. Repos outside both directories fail closed.
 4. Blocks staged private keys, sensitive files, and common token patterns (zero external dependencies).
 5. Chains `.git/hooks/pre-commit` if the repo defines one.
@@ -189,8 +223,8 @@ Enforces:
 #!/usr/bin/env bash
 set -euo pipefail
 
-WORK_DIR="$HOME/work"
-PERSONAL_DIR="$HOME/personal"
+WORK_DIR="$HOME/Workspace"
+PERSONAL_DIR="$HOME/PERSONAL-Workspace"
 WORK_EMAIL="you@company.example"
 PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
 WORK_KEY="$HOME/.ssh/id_ed25519_signing_work.pub"
@@ -233,10 +267,11 @@ fi
 
 # 3. High-signal secret pattern check (added lines only)
 SECRET_PATTERNS='(-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|sk_live_[0-9A-Za-z]{24,}|sk-(proj-|ant-)[0-9A-Za-z_-]{20,})'
-MATCHES="$(git diff --cached -U0 | grep -E '^\+[^+]' | grep -nE "$SECRET_PATTERNS" || true)"
+# Only line numbers are printed, so the secret itself is not echoed into the terminal or logs.
+MATCHES="$(git diff --cached -U0 | grep -E '^\+[^+]' | grep -nE "$SECRET_PATTERNS" | cut -d: -f1 || true)"
 if [[ -n "$MATCHES" ]]; then
-  echo "BLOCKED: Possible secret detected in staged diff (use --no-verify if intentional):" >&2
-  echo "$MATCHES" >&2
+  echo "BLOCKED: Possible secret in staged diff, at added line(s): $(echo "$MATCHES" | tr '\n' ' ')" >&2
+  echo "Use --no-verify only if this is intentional." >&2
   exit 1
 fi
 
@@ -255,8 +290,8 @@ Enforces that the remote host alias matches the directory (`github.com` vs `gith
 #!/usr/bin/env bash
 set -euo pipefail
 
-WORK_DIR="$HOME/work"
-PERSONAL_DIR="$HOME/personal"
+WORK_DIR="$HOME/Workspace"
+PERSONAL_DIR="$HOME/PERSONAL-Workspace"
 WORK_EMAIL="you@company.example"
 PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
 
@@ -291,16 +326,22 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   RANGE="${remote_sha}..${local_sha}"
   [[ "$remote_sha" == "$ZERO" ]] && RANGE="$local_sha"
 
-  while IFS='|' read -r sha email sig; do
+  # Capture first, so a failing git log stops the push instead of passing silently.
+  LOG="$(git log --format='%H|%ae' "$RANGE")"
+  while IFS='|' read -r sha email; do
+    [[ -z "$sha" ]] && continue
     if [[ "$email" != "$EXPECTED_EMAIL" ]]; then
       echo "BLOCKED: Outgoing commit $sha has email '$email' (expected '$EXPECTED_EMAIL')." >&2
       exit 1
     fi
-    if [[ "$sig" == "N" ]]; then
+    # Look for the gpgsig header instead of %G?: %G? reports N for a signed commit
+    # when no allowed-signers file is configured, which would block every signed push.
+    RAW="$(git cat-file -p "$sha")"
+    if ! grep -q '^gpgsig' <<< "$RAW"; then
       echo "BLOCKED: Outgoing commit $sha is unsigned." >&2
       exit 1
     fi
-  done < <(git log --format='%H|%ae|%G?' "$RANGE")
+  done <<< "$LOG"
 done
 
 LOCAL_HOOK="$(git rev-parse --git-dir)/hooks/pre-push"
@@ -321,5 +362,5 @@ chmod +x ~/.git-hooks/pre-commit ~/.git-hooks/pre-push
 
 - **`Permission denied (publickey)`**: Check `ssh-add -l`; reload with `ssh-add --apple-use-keychain`. Run `ssh -vT git@github.com-personal` to see which key SSH offered.
 - **Personal repo pushes as work**: Remote URL still uses `git@github.com:`. Fix with `git remote set-url origin git@github.com-personal:user/repo.git`.
-- **Commit fails outside `~/work/` and `~/personal/`**: Expected—no identity/signing key is set globally, and the `pre-commit` hook fails closed. Move the repo into the right directory.
+- **Commit fails outside `~/Workspace/` and `~/PERSONAL-Workspace/`**: Expected—no identity/signing key is set globally, and the `pre-commit` hook fails closed. Move the repo into the right directory.
 - **`ssh -o BatchMode=yes` fails**: Key has a passphrase and isn't loaded in `ssh-agent` yet. Run `ssh-add --apple-use-keychain` first.

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Global pre-push hook for the multi-account Git setup in ssh/README.md.
+#
+# TEMPLATE: ssh/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
+# and replaces each placeholder (an uppercase name wrapped in double underscores)
+# with a value for this machine. Edit the template
+# in the repo, not the installed copy, then re-run ssh-setup.sh.
+#
+# An empty email means that account was not configured on this machine. Pushes from
+# that account's directory are blocked (fail closed) until ssh-setup.sh is re-run with it.
+set -euo pipefail
+
+WORK_DIR="__WORK_DIR__"
+PERSONAL_DIR="__PERSONAL_DIR__"
+WORK_EMAIL="__WORK_EMAIL__"
+PERSONAL_EMAIL="__PERSONAL_EMAIL__"
+
+REMOTE_URL="$2"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+# 1. Directory-to-remote guard
+case "$REPO_ROOT/" in
+  "$WORK_DIR/"*)
+    EXPECTED_EMAIL="$WORK_EMAIL"
+    if [[ "$REMOTE_URL" == *"github.com-personal"* ]]; then
+      echo "BLOCKED: Work repo ($REPO_ROOT) cannot push to personal host ($REMOTE_URL)." >&2
+      exit 1
+    fi
+    ;;
+  "$PERSONAL_DIR/"*)
+    EXPECTED_EMAIL="$PERSONAL_EMAIL"
+    if [[ "$REMOTE_URL" != *"github.com-personal"* ]]; then
+      echo "BLOCKED: Personal repo ($REPO_ROOT) must push via github.com-personal (found: $REMOTE_URL)." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "BLOCKED: Repo ($REPO_ROOT) is outside $WORK_DIR and $PERSONAL_DIR." >&2
+    exit 1
+    ;;
+esac
+
+if [[ -z "$EXPECTED_EMAIL" ]]; then
+  echo "BLOCKED: This repo's account is not configured. Re-run ssh/automation/ssh-setup.sh for it." >&2
+  exit 1
+fi
+
+# 2. Verify outgoing commits carry the expected author email and a signature.
+#    The signature check looks for the gpgsig header in the commit object rather
+#    than using %G?: %G? reports N for a signed commit when no allowed-signers file
+#    is configured, which would block every signed push.
+ZERO="0000000000000000000000000000000000000000"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [[ "$local_sha" == "$ZERO" ]] && continue
+  RANGE="${remote_sha}..${local_sha}"
+  [[ "$remote_sha" == "$ZERO" ]] && RANGE="$local_sha"
+
+  # Capture first, so a failing git log stops the push instead of passing silently.
+  LOG="$(git log --format='%H|%ae' "$RANGE")"
+  while IFS='|' read -r sha email; do
+    [[ -z "$sha" ]] && continue
+    if [[ "$email" != "$EXPECTED_EMAIL" ]]; then
+      echo "BLOCKED: Outgoing commit $sha has email '$email' (expected '$EXPECTED_EMAIL')." >&2
+      exit 1
+    fi
+    RAW="$(git cat-file -p "$sha")"
+    if ! grep -q '^gpgsig' <<< "$RAW"; then
+      echo "BLOCKED: Outgoing commit $sha is unsigned." >&2
+      exit 1
+    fi
+  done <<< "$LOG"
+done
+
+# 3. Chain repo-local pre-push hook if present (core.hooksPath replaces .git/hooks)
+LOCAL_HOOK="$(git rev-parse --git-dir)/hooks/pre-push"
+if [[ -x "$LOCAL_HOOK" ]]; then
+  "$LOCAL_HOOK" "$@"
+fi

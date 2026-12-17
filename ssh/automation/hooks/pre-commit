@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Global pre-commit hook for the multi-account Git setup in ssh/README.md.
+#
+# TEMPLATE: ssh/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
+# and replaces each placeholder (an uppercase name wrapped in double underscores)
+# with a value for this machine. Edit the template
+# in the repo, not the installed copy, then re-run ssh-setup.sh.
+#
+# An empty email means that account was not configured on this machine. Commits in
+# that account's directory are blocked (fail closed) until ssh-setup.sh is re-run with it.
+set -euo pipefail
+
+WORK_DIR="__WORK_DIR__"
+PERSONAL_DIR="__PERSONAL_DIR__"
+WORK_EMAIL="__WORK_EMAIL__"
+PERSONAL_EMAIL="__PERSONAL_EMAIL__"
+WORK_KEY="__WORK_KEY__"
+PERSONAL_KEY="__PERSONAL_KEY__"
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+EMAIL="$(git config user.email || true)"
+SIGNING_KEY="$(git config user.signingkey || true)"
+SIGNING_KEY="${SIGNING_KEY/#\~/$HOME}"
+
+# 1. Directory-to-identity guard
+case "$REPO_ROOT/" in
+  "$WORK_DIR/"*)
+    if [[ -z "$WORK_EMAIL" ]]; then
+      echo "BLOCKED: Work account is not configured. Re-run ssh/automation/ssh-setup.sh with WORK_NAME and WORK_EMAIL." >&2
+      exit 1
+    fi
+    if [[ "$EMAIL" != "$WORK_EMAIL" || "$SIGNING_KEY" != "$WORK_KEY" ]]; then
+      echo "BLOCKED: Work repo ($REPO_ROOT) must use work email and signing key." >&2
+      echo "  Found email='$EMAIL' signingkey='$SIGNING_KEY'" >&2
+      exit 1
+    fi
+    ;;
+  "$PERSONAL_DIR/"*)
+    if [[ -z "$PERSONAL_EMAIL" ]]; then
+      echo "BLOCKED: Personal account is not configured. Re-run ssh/automation/ssh-setup.sh with PERSONAL_NAME and PERSONAL_EMAIL." >&2
+      exit 1
+    fi
+    if [[ "$EMAIL" != "$PERSONAL_EMAIL" || "$SIGNING_KEY" != "$PERSONAL_KEY" ]]; then
+      echo "BLOCKED: Personal repo ($REPO_ROOT) must use personal email and signing key." >&2
+      echo "  Found email='$EMAIL' signingkey='$SIGNING_KEY'" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "BLOCKED: Repo ($REPO_ROOT) is outside $WORK_DIR and $PERSONAL_DIR." >&2
+    exit 1
+    ;;
+esac
+
+# 2. Sensitive filename check
+SENSITIVE_FILES="$(git diff --cached --name-only | grep -iE '(^|/)(id_rsa|id_ed25519|\.env(\..*)?)$|\.(pem|key|p12)$' || true)"
+if [[ -n "$SENSITIVE_FILES" ]]; then
+  echo "BLOCKED: Sensitive file(s) staged:" >&2
+  echo "$SENSITIVE_FILES" >&2
+  exit 1
+fi
+
+# 3. High-signal secret pattern check (added lines only). Only line numbers are
+#    printed, so the secret itself is not echoed into the terminal or logs.
+SECRET_PATTERNS='(-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|sk_live_[0-9A-Za-z]{24,}|sk-(proj-|ant-)[0-9A-Za-z_-]{20,})'
+MATCHES="$(git diff --cached -U0 | grep -E '^\+[^+]' | grep -nE "$SECRET_PATTERNS" | cut -d: -f1 || true)"
+if [[ -n "$MATCHES" ]]; then
+  echo "BLOCKED: Possible secret in staged diff, at added line(s) (in order): $(echo "$MATCHES" | tr '\n' ' ')" >&2
+  echo "Use --no-verify only if this is intentional." >&2
+  exit 1
+fi
+
+# 4. Chain repo-local pre-commit hook if present (core.hooksPath replaces .git/hooks)
+LOCAL_HOOK="$(git rev-parse --git-dir)/hooks/pre-commit"
+if [[ -x "$LOCAL_HOOK" ]]; then
+  "$LOCAL_HOOK" "$@"
+fi
