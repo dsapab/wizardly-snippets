@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Global pre-push hook for the multi-account Git setup in ssh/README.md.
+# Global pre-push hook for the multi-account Git setup in ssh-and-git/README.md.
 #
-# TEMPLATE: ssh/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
+# TEMPLATE: ssh-and-git/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
 # and replaces each placeholder (an uppercase name wrapped in double underscores)
 # with a value for this machine. Edit the template
 # in the repo, not the installed copy, then re-run ssh-setup.sh.
@@ -41,7 +41,7 @@ case "$REPO_ROOT/" in
 esac
 
 if [[ -z "$EXPECTED_EMAIL" ]]; then
-  echo "BLOCKED: This repo's account is not configured. Re-run ssh/automation/ssh-setup.sh for it." >&2
+  echo "BLOCKED: This repo's account is not configured. Re-run ssh-and-git/automation/ssh-setup.sh for it." >&2
   exit 1
 fi
 

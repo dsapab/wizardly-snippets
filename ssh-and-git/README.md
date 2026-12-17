@@ -1,4 +1,4 @@
-# SSH
+# SSH and Git
 
 Multi-account GitHub setup on one machine: separate SSH auth keys, separate SSH signing keys, folder-based Git identities, and global Git hooks to enforce boundaries.
 
@@ -6,7 +6,7 @@ Multi-account GitHub setup on one machine: separate SSH auth keys, separate SSH 
 
 # Automated setup
 
-`ssh/automation/ssh-setup.sh` does sections 1 to 6 below in one run. It is idempotent, so running it again is safe.
+`ssh-and-git/automation/ssh-setup.sh` does sections 1 to 6 below in one run. It is idempotent, so running it again is safe.
 
 Export at least one account pair. Both pairs are fine. A pair with only one of its two variables set exits with an error.
 
@@ -17,7 +17,7 @@ export PERSONAL_NAME="Your Name"
 export PERSONAL_EMAIL="1234567+youruser@users.noreply.github.com"
 ```
 ```
-curl -fsSL https://raw.githubusercontent.com/dsapab/wizardly-snippets/main/ssh/automation/ssh-setup.sh | sh
+curl -fsSL https://raw.githubusercontent.com/dsapab/wizardly-snippets/main/ssh-and-git/automation/ssh-setup.sh | sh
 ```
 
 To skip the pause for uploading keys, add `-s -- --no-prompt` after `sh`. The script needs a terminal for the passphrase prompts, which it reads directly from `/dev/tty`.

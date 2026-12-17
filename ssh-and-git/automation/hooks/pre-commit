@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Global pre-commit hook for the multi-account Git setup in ssh/README.md.
+# Global pre-commit hook for the multi-account Git setup in ssh-and-git/README.md.
 #
-# TEMPLATE: ssh/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
+# TEMPLATE: ssh-and-git/automation/ssh-setup.sh copies this file to ~/.config/wizardly-ssh/hooks/
 # and replaces each placeholder (an uppercase name wrapped in double underscores)
 # with a value for this machine. Edit the template
 # in the repo, not the installed copy, then re-run ssh-setup.sh.
@@ -26,7 +26,7 @@ SIGNING_KEY="${SIGNING_KEY/#\~/$HOME}"
 case "$REPO_ROOT/" in
   "$WORK_DIR/"*)
     if [[ -z "$WORK_EMAIL" ]]; then
-      echo "BLOCKED: Work account is not configured. Re-run ssh/automation/ssh-setup.sh with WORK_NAME and WORK_EMAIL." >&2
+      echo "BLOCKED: Work account is not configured. Re-run ssh-and-git/automation/ssh-setup.sh with WORK_NAME and WORK_EMAIL." >&2
       exit 1
     fi
     if [[ "$EMAIL" != "$WORK_EMAIL" || "$SIGNING_KEY" != "$WORK_KEY" ]]; then
@@ -37,7 +37,7 @@ case "$REPO_ROOT/" in
     ;;
   "$PERSONAL_DIR/"*)
     if [[ -z "$PERSONAL_EMAIL" ]]; then
-      echo "BLOCKED: Personal account is not configured. Re-run ssh/automation/ssh-setup.sh with PERSONAL_NAME and PERSONAL_EMAIL." >&2
+      echo "BLOCKED: Personal account is not configured. Re-run ssh-and-git/automation/ssh-setup.sh with PERSONAL_NAME and PERSONAL_EMAIL." >&2
       exit 1
     fi
     if [[ "$EMAIL" != "$PERSONAL_EMAIL" || "$SIGNING_KEY" != "$PERSONAL_KEY" ]]; then

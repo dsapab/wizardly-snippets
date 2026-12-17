@@ -1,12 +1,12 @@
 #!/bin/sh
-# ssh-setup.sh: multi-account GitHub SSH, Git identity, and global hooks (ssh/README.md).
+# ssh-setup.sh: multi-account GitHub SSH, Git identity, and global hooks (ssh-and-git/README.md).
 # Re-running changes nothing that is already correct. Replaced files are copied to
 # ~/.ssh-setup-backups first. Existing keys are never overwritten.
 #
 #   export WORK_NAME=... WORK_EMAIL=...          (either pair, or both)
 #   export PERSONAL_NAME=... PERSONAL_EMAIL=...
-#   sh ssh/automation/ssh-setup.sh [--no-prompt]
-#   curl -fsSL <raw URL>/ssh/automation/ssh-setup.sh | sh      (exports above still apply)
+#   sh ssh-and-git/automation/ssh-setup.sh [--no-prompt]
+#   curl -fsSL <raw URL>/ssh-and-git/automation/ssh-setup.sh | sh      (exports above still apply)
 #
 # Prompts read from /dev/tty, so the script also works when piped into sh.
 #
@@ -139,7 +139,7 @@ identity() {
 
 # hook NAME: fill the template from GitHub with this machine's values, then link it.
 hook() {
-  fetch "ssh/automation/hooks/$1"
+  fetch "ssh-and-git/automation/hooks/$1"
   sed -e 's|__WORK_DIR__|$HOME/Workspace|g' -e 's|__PERSONAL_DIR__|$HOME/PERSONAL-Workspace|g' \
     -e 's|__WORK_KEY__|$HOME/.ssh/id_ed25519_signing_work.pub|g' \
     -e 's|__PERSONAL_KEY__|$HOME/.ssh/id_ed25519_signing_personal.pub|g' \

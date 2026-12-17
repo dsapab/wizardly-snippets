@@ -20,7 +20,7 @@ This is a personal collection code snippets, commands and small samples that I c
 - [Basic Linux/Bash](./linux-bash)
 - [curl](./curl)
 - [Docker](./docker)
-- [SSH](./ssh)
+- [SSH and Git](./ssh-and-git)
 - [ZSH setup](./zsh-setup)
 - [Others](./others)
 
