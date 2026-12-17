@@ -21,6 +21,9 @@ This is a personal collection code snippets, commands and small samples that I c
 - [curl](./curl)
 - [Docker](./docker)
 - [SSH and Git](./ssh-and-git)
+- [Virtual Machines](./virtual-machines)
+  - [Apple container](./virtual-machines/apple-container)
+  - [Kali VM](./virtual-machines/kali-vm)
 - [ZSH setup](./zsh-setup)
 - [Others](./others)
 
