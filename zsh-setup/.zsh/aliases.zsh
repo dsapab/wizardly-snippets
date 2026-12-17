@@ -50,3 +50,17 @@ alias pyserver='python3 -m http.server'   # serve the current dir over HTTP
 # Open the current folder in the file manager (macOS `open`, Linux `xdg-open`).
 command -v open     >/dev/null 2>&1 && alias ofd='open .'
 command -v xdg-open >/dev/null 2>&1 && alias ofd='xdg-open .'
+
+# Pull the latest zsh-setup installer and update this shell config in place.
+update-my-zsh-setup() {
+  local reply
+  read "reply?Pull the latest zsh-setup installer and update in place? [y/N] "
+  case "$reply" in
+    [yY]|[yY][eE][sS])
+      curl -fsSL https://raw.githubusercontent.com/dsapab/wizardly-snippets/main/zsh-setup/install.sh | sh
+      ;;
+    *)
+      echo "Aborted."
+      ;;
+  esac
+}

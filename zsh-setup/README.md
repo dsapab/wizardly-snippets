@@ -30,6 +30,8 @@ Then hop into the new shell.
 exec zsh
 ```
 
+To update an existing install in place later, run `update-my-zsh-setup` (defined in `aliases.zsh`).
+
 And fair enough, piping someone's script into `sh` is exactly the kind of thing this repo is wary of. If you would rather look before you leap, please do. Save it somewhere, read through it, and run it once you are happy.
 
 ```
