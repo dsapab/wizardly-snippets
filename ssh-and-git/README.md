@@ -142,14 +142,16 @@ ssh -T git@github.com-personal
 
 ## 4. Remotes
 
+With the `insteadOf` rewrite in `~/.gitconfig-personal` (see section 5), plain `git@github.com:` URLs automatically use `github.com-personal` inside `~/PERSONAL-Workspace/`:
+
 ```bash
 # Work
 git clone git@github.com:your-org/repo.git ~/Workspace/repo
 
-# Personal
-git clone git@github.com-personal:your-user/repo.git ~/PERSONAL-Workspace/repo
+# Personal (automatically rewritten to github.com-personal)
+git clone git@github.com:your-user/repo.git ~/PERSONAL-Workspace/repo
 
-# Fix an existing personal repo pointing at github.com
+# Or specify the alias explicitly / fix an existing personal repo
 git remote set-url origin git@github.com-personal:your-user/repo.git
 ```
 
@@ -183,13 +185,16 @@ mkdir -p ~/Workspace ~/PERSONAL-Workspace
 	signingkey = ~/.ssh/id_ed25519_signing_work.pub
 ```
 
-`~/.gitconfig-personal` (use GitHub's noreply address from **Settings → Emails**):
+`~/.gitconfig-personal` (use GitHub's noreply address from **Settings → Emails**; the `insteadOf` block rewrites plain `git@github.com:` URLs to `git@github.com-personal:` inside `~/PERSONAL-Workspace/`):
 
 ```gitconfig
 [user]
 	name = Your Name
 	email = 1234567+youruser@users.noreply.github.com
 	signingkey = ~/.ssh/id_ed25519_signing_personal.pub
+
+[url "git@github.com-personal:"]
+	insteadOf = git@github.com:
 ```
 
 Verify from inside a repo:
@@ -361,6 +366,6 @@ chmod +x ~/.git-hooks/pre-commit ~/.git-hooks/pre-push
 ## 7. Troubleshooting
 
 - **`Permission denied (publickey)`**: Check `ssh-add -l`; reload with `ssh-add --apple-use-keychain`. Run `ssh -vT git@github.com-personal` to see which key SSH offered.
-- **Personal repo pushes as work**: Remote URL still uses `git@github.com:`. Fix with `git remote set-url origin git@github.com-personal:user/repo.git`.
+- **Personal repo pushes as work**: Remote URL uses `git@github.com:` without the `insteadOf` rewrite active. Check `git config --get-regexp '^url\.'` inside the repo, or fix the remote directly with `git remote set-url origin git@github.com-personal:user/repo.git`.
 - **Commit fails outside `~/Workspace/` and `~/PERSONAL-Workspace/`**: Expected—no identity/signing key is set globally, and the `pre-commit` hook fails closed. Move the repo into the right directory.
 - **`ssh -o BatchMode=yes` fails**: Key has a passphrase and isn't loaded in `ssh-agent` yet. Run `ssh-add --apple-use-keychain` first.

@@ -133,6 +133,9 @@ git_block() {
 identity() {
   printf '[user]\n\tname = "%s"\n\temail = %s\n\tsigningkey = "%s"\n' \
     "$2" "$3" "$SSH_DIR/id_ed25519_signing_$1.pub" > "$TMP/gitconfig"
+  if [ "$1" = personal ]; then
+    printf '\n[url "git@github.com-personal:"]\n\tinsteadOf = git@github.com:\n' >> "$TMP/gitconfig"
+  fi
   put "$TMP/gitconfig" "$CONFIG_DIR/gitconfig-$1"
   link "$CONFIG_DIR/gitconfig-$1" "$HOME/.gitconfig-$1"
 }
@@ -166,6 +169,9 @@ check_account() {
   mkdir -p "$2"; _p="$(mktemp -d "$2/.ssh-setup-check.XXXXXX")"; git init -q "$_p"
   check "git email in $(rel "$2")" "$3" "$(git -C "$_p" config user.email || true)"
   check "git signing key in $(rel "$2")" "$SSH_DIR/id_ed25519_signing_$4.pub" "$(git -C "$_p" config user.signingkey || true)"
+  if [ "$4" = personal ]; then
+    check "git url rewrite in $(rel "$2")" "git@github.com:" "$(git -C "$_p" config url.git@github.com-personal:.insteadOf || true)"
+  fi
   rm -rf "$_p"
 }
 
